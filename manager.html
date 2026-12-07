@@ -389,6 +389,15 @@
       <button style="width:100%; padding:11px 0; border-radius:12px; border:1px solid var(--line); background:var(--panel); color:var(--cream); font-weight:600; font-size:15px; margin-bottom:10px;" onclick="openQrScanner()">+ Сканировать QR</button>
       <button style="width:100%; padding:11px 0; border-radius:12px; border:1px solid var(--gold); background:transparent; color:var(--gold); font-weight:600; font-size:15px; margin-bottom:18px;" onclick="generateNewTableQr()">+ Создать новый QR для стола</button>
 
+      <h2>Бар</h2>
+      <div style="background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:18px;">
+        <label style="display:flex; align-items:center; gap:10px; font-size:15.5px; font-weight:600; cursor:pointer;">
+          <input type="checkbox" id="barByWaiterCheck" style="width:18px; height:18px;" onchange="saveBarByWaiter()">
+          Бар обслуживают официанты (бармену заказы не приходят)
+        </label>
+        <div style="font-size:13px; color:var(--muted); margin-top:8px;">Напитки сразу отмечаются готовыми — официант наливает и подаёт сам.</div>
+      </div>
+
       <h2>Wi-Fi для гостей</h2>
       <div style="background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:18px;">
         <label style="display:flex; align-items:center; gap:10px; font-size:15.5px; font-weight:600; margin-bottom:14px; cursor:pointer;">
@@ -2826,6 +2835,7 @@ let vapidPublicKey = null;
 let pushSetupDone = false;
 let mgrMode = 'overview';
 let wifi = { enabled: false, ssid: '', password: '' };
+let barByWaiter = false;
 let qrStream = null;
 let qrScanRAF = null;
 let staffName = "";
@@ -3035,6 +3045,8 @@ function connect(){
       if(me){ staffName = me.name || ""; myIsMaster = !!me.isMaster; updateStaffNameTag(); }
       unavailable = msg.unavailable || {};
       wifi = msg.wifi || wifi;
+      barByWaiter = !!msg.barByWaiter;
+      { const bc = document.getElementById('barByWaiterCheck'); if(bc) bc.checked = barByWaiter; }
       inventory = msg.inventory || {kitchen:{}, bar:{}};
       actionLog = msg.actionLog || [];
       menu = msg.menu || menu;
@@ -3213,7 +3225,12 @@ function _applySettingsSub(sub){
   if(sub==='config') populateWifiFields();
 }
 
+function saveBarByWaiter(){
+  const enabled = document.getElementById('barByWaiterCheck').checked;
+  socket.send(JSON.stringify({type:"set_bar_by_waiter", enabled}));
+}
 function populateWifiFields(){
+  { const bc = document.getElementById('barByWaiterCheck'); if(bc) bc.checked = !!barByWaiter; }
   document.getElementById('wifiEnabledCheck').checked = !!wifi.enabled;
   document.getElementById('wifiSsidInput').value = wifi.ssid || '';
   document.getElementById('wifiPasswordInput').value = wifi.password || '';

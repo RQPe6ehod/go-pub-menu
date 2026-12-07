@@ -220,6 +220,7 @@
   </div>
   <div class="nav-row">
     <button onclick="openStockSheet()">Склад<span class="badge-count" id="lowStockCount" style="display:none">0</span></button>
+    <button id="autoPrintBtn" onclick="toggleAutoPrint()">🖨 Автопечать: выкл</button>
   </div>
   <div class="tabs">
     <button class="active" onclick="setBoardMode('active')">Заказы</button>
@@ -439,6 +440,7 @@ function connect(){
         }
       }
       render();
+      autoPrintNew();
       if(boardMode === 'history') renderHistory();
     }
     if(msg.type === "notify"){ ding(msg); }
@@ -491,6 +493,7 @@ function render(){
       html += `<div class="line"><b>${i.qty}×</b> ${i.name}</div>`;
       if(i.note) html += `<div class="item-note"><span class="ico">💬</span><span>${i.note}</span></div>`;
     });
+    html += `<button class="accept-btn" style="background:transparent;color:var(--cream);border:1px solid var(--line);margin-bottom:8px;" onclick="printOrderById('${o.id}')">🖨 Печать</button>`;
     if(o.kitchenStatus === "pending"){
       html += `<div class="status-row"><span class="status-new">Новый</span></div>
         <button class="accept-btn" onclick="acceptOrder('${o.id}')">Принять в работу</button>`;
@@ -554,6 +557,80 @@ function tickTimers(){
     el.textContent = mm+":"+ss;
   });
 }
+// ---------- печать заказов на бумагу ----------
+// Печать идёт через браузер (подходит любой принтер). Чтобы без окна
+// «Печать» на каждый заказ — запускать Chrome с флагом --kiosk-printing
+// и выбрать принтер по умолчанию.
+function escHtml(t){ return String(t==null?'':t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+let printedIds = new Set();
+try { printedIds = new Set(JSON.parse(localStorage.getItem('gopub_printed_ids')||'[]')); } catch(e){}
+function savePrinted(){
+  try { localStorage.setItem('gopub_printed_ids', JSON.stringify(Array.from(printedIds).slice(-300))); } catch(e){}
+}
+function autoPrintOn(){ try { return localStorage.getItem('gopub_autoprint')==='1'; } catch(e){ return false; } }
+function updateAutoPrintBtn(){
+  const b = document.getElementById('autoPrintBtn');
+  if(b) b.textContent = '🖨 Автопечать: ' + (autoPrintOn() ? 'вкл' : 'выкл');
+}
+function toggleAutoPrint(){
+  const on = !autoPrintOn();
+  try { localStorage.setItem('gopub_autoprint', on ? '1' : '0'); } catch(e){}
+  if(on){
+    // уже лежащие на экране заказы не печатаем задним числом — только новые
+    allOrders.forEach(o => { if(o.kitchenStatus==='pending') printedIds.add(o.id); });
+    savePrinted();
+  }
+  updateAutoPrintBtn();
+  showAlert(on ? 'Автопечать включена: новые заказы будут печататься сами.' : 'Автопечать выключена.');
+}
+function ticketHtml(o){
+  const t = new Date(o.createdAt).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+  let h = `<div class="t">Стол ${escHtml(tableLabel(o.table))}</div>
+    <div class="m">${t}${o.waiterName ? ' · ' + escHtml(o.waiterName) : ''}</div><hr>`;
+  (o.kitchenItems||[]).forEach(i => {
+    h += `<div class="i"><b>${escHtml(i.qty)}×</b> ${escHtml(i.name)}</div>`;
+    if(i.note) h += `<div class="n">— ${escHtml(i.note)}</div>`;
+  });
+  return h + `<hr><div class="m">GO pub · кухня</div>`;
+}
+const printQueue = [];
+let printing = false;
+function printOrder(o){ printQueue.push(o); if(!printing) runPrintQueue(); }
+function printOrderById(id){ const o = allOrders.find(x => x.id===id); if(o) printOrder(o); }
+function runPrintQueue(){
+  const o = printQueue.shift();
+  if(!o){ printing = false; return; }
+  printing = true;
+  const f = document.createElement('iframe');
+  f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+  document.body.appendChild(f);
+  const d = f.contentWindow.document;
+  d.open();
+  d.write(`<!doctype html><html><head><meta charset="utf-8"><title>Заказ</title><style>
+    @page{ size:80mm auto; margin:3mm; }
+    body{ font-family:Arial,sans-serif; width:74mm; margin:0; color:#000; }
+    .t{ font-size:26px; font-weight:700; }
+    .m{ font-size:13px; }
+    .i{ font-size:20px; margin:6px 0 0; }
+    .n{ font-size:15px; margin:0 0 2px 14px; }
+    hr{ border:0; border-top:1px dashed #000; margin:8px 0; }
+  </style></head><body>${ticketHtml(o)}</body></html>`);
+  d.close();
+  setTimeout(() => {
+    try { f.contentWindow.focus(); f.contentWindow.print(); } catch(e){}
+    setTimeout(() => { f.remove(); runPrintQueue(); }, 1500);
+  }, 300);
+}
+function autoPrintNew(){
+  if(!autoPrintOn()) return;
+  allOrders
+    .filter(o => o.kitchenStatus==='pending' && (o.kitchenItems||[]).length && !printedIds.has(o.id))
+    .sort((a,b) => a.createdAt-b.createdAt)
+    .forEach(o => { printedIds.add(o.id); printOrder(o); });
+  savePrinted();
+}
+updateAutoPrintBtn();
+
 function acceptOrder(id){ socket.send(JSON.stringify({type:"kitchen_accept", orderId:id})); }
 function markReady(id){ socket.send(JSON.stringify({type:"kitchen_ready", orderId:id})); }
 
@@ -864,7 +941,7 @@ function requestNotifPermission(){
   });
 }
 updateNotifPermBanner();
-const APP_VERSION = "17";
+const APP_VERSION = "18";
 let updateDismissed = false;
 function checkForUpdate(){
   if(updateDismissed) return;
